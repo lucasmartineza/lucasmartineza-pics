@@ -88,6 +88,14 @@ h1{margin:14px 0 0;font-size:34px;font-weight:300;letter-spacing:.04em;color:var
 /* Grid */
 .gridhead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:12px}
 .hint{font-size:10px;letter-spacing:.24em;color:var(--muted)}
+/* Tira de muestra */
+.tira-btn{display:inline-flex;align-items:center;gap:10px;height:42px;padding:0 20px;border:1px solid #fff;color:#fff;background:none;font:inherit;font-size:10.5px;letter-spacing:.26em;cursor:pointer;text-decoration:none;box-shadow:0 0 10px rgba(255,255,255,.18)}
+.tira-btn:hover{background:rgba(255,255,255,.08);color:#fff}
+.tira-btn svg{flex:none}
+.tira-prev{margin-top:26px;border:1px solid var(--line);background:var(--panel);padding:14px}
+.tira-prev img{display:block;width:100%;height:auto}
+.tira-acts{display:flex;gap:14px;flex-wrap:wrap;margin-top:18px;align-items:center}
+.tira-state{margin-top:22px;font-size:11px;letter-spacing:.2em;color:var(--muted)}
 .photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin-top:28px}
 .ph{position:relative;aspect-ratio:3/2;background:#141414}
 .ph .pick{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:none;cursor:pointer}
@@ -622,6 +630,7 @@ a.btn.ghost,a.btn.ghost:hover{color:#fff}
       '<label for="nq">Buscar por número de inscripto</label>' +
       '<input id="nq" name="q" type="search" inputmode="numeric" autocomplete="off" placeholder="Ej: 301" value="' + esc(value) + '">' +
       '<button type="submit">BUSCAR</button></form>' +
+      '<a class="tira-btn" href="#/tira/' + eventId + '">' + ICON_TIRA + 'TIRA DE MUESTRA</a>' +
       (nodes[eventId] && nodes[eventId].porNumero ? '' :
       '<p class="nbeta"><b>BETA</b>Desarrollo en beta: puede que no reconozca todas las fotos. Si no aparece alguna, buscala en el listado de fotos :)</p>' +
       progressNote(eventId)) +
@@ -666,6 +675,7 @@ a.btn.ghost,a.btn.ghost:hover{color:#fff}
       '<div class="gridhead"><h1 class="h2">' + esc(clean(ev.name)) + '</h1></div>' +
       searchBox(ev.id, q) +
       '<div class="gridhead" style="margin-top:26px"><h2 class="h2" style="margin:0;font-size:22px">N.º ' + esc(q) + '</h2>' +
+      (total ? '<a class="tira-btn" href="#/tira/' + ev.id + '/' + esc(q) + '">' + ICON_TIRA + 'GENERAR TIRA DE MUESTRA</a>' : '') +
       (total ? '<span style="display:flex;align-items:center;gap:20px;flex-wrap:wrap"><span class="hint">' + total + (total === 1 ? ' FOTO' : ' FOTOS') + ' · ' + groups.length + (groups.length === 1 ? ' PASADA' : ' PASADAS') + '</span><button class="clear" type="button" data-clear-folder id="fClear" hidden>DESELECCIONAR ESTAS FOTOS</button></span>' : '') + '</div>' +
       (total ? html :
         '<p class="lead" style="margin-top:18px">Todavía no encontramos fotos del N.º ' + esc(q) + ' en este evento. Puede que el número no se vea en las fotos o que aún las estemos procesando. Recorré las carpetas del evento o escribinos por WhatsApp y te ayudamos a encontrarlas.</p>' +
@@ -885,6 +895,141 @@ a.btn.ghost,a.btn.ghost:hover{color:#fff}
     }
   }
 
+
+  // ---------- tira de muestra: un JPG con todas las fotos de un número, con marca de agua ----------
+  var ICON_TIRA = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>';
+  var TIRA_POR_HOJA = 48, TIRA_COLS = 4;
+  function fotosDeNumero(ev, q) {
+    var out = [];
+    (function walk(n) {
+      n.photos.forEach(function (p) { if (p.k && String(p.k).split(',').indexOf(q) !== -1) out.push(p); });
+      n.folders.forEach(walk);
+    })(ev);
+    out.sort(function (a, b) { var ta = a.t || '', tb = b.t || ''; return ta < tb ? -1 : ta > tb ? 1 : 0; });
+    return out;
+  }
+  function nombrePiloto(ev, q) {
+    var name = '';
+    (function walk(n) { n.folders.forEach(function (f) { if (f.nro === q) { var m = f.name.match(RE_NUM); if (m && m[2]) name = m[2].trim(); } walk(f); }); })(ev);
+    return name;
+  }
+  function cargarImg(src) {
+    return new Promise(function (res) {
+      var im = new Image(); im.crossOrigin = 'anonymous';
+      im.onload = function () { res(im); }; im.onerror = function () { res(null); };
+      im.src = src;
+    });
+  }
+  var wmImgP = null;
+  function marcaImg() {
+    if (!wmImgP) {
+      var v = getComputedStyle(document.documentElement).getPropertyValue('--wm').trim();
+      var url = v.replace(/^url\(["']?/, '').replace(/["']?\)$/, '');
+      wmImgP = new Promise(function (res) { var im = new Image(); im.onload = function () { res(im); }; im.onerror = function () { res(null); }; im.src = url; });
+    }
+    return wmImgP;
+  }
+  function cover(ctx, im, x, y, w, h) {
+    var r = Math.max(w / im.width, h / im.height), sw = w / r, sh = h / r;
+    ctx.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, x, y, w, h);
+  }
+  function dibujarHoja(fotos, imgs, wm, info) {
+    var W = 2400, pad = 56, gap = 14, head = 250, foot = 150;
+    var cw = (W - pad * 2 - gap * (TIRA_COLS - 1)) / TIRA_COLS, ch = Math.round(cw * 2 / 3);
+    var rows = Math.ceil(fotos.length / TIRA_COLS);
+    var H = head + rows * ch + (rows - 1) * gap + foot + pad;
+    var c = document.createElement('canvas'); c.width = W; c.height = H;
+    var g = c.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#fff'; g.textBaseline = 'alphabetic';
+    g.font = '300 30px Montserrat, Arial, sans-serif'; g.fillStyle = 'rgba(255,255,255,.6)';
+    g.fillText('LUCASMARTINEZA  ·  TIRA DE MUESTRA', pad, 82);
+    g.fillStyle = '#fff'; g.font = '600 64px Montserrat, Arial, sans-serif';
+    g.fillText('N.º ' + info.q + (info.nombre ? '  ·  ' + info.nombre : ''), pad, 162);
+    g.font = '300 32px Montserrat, Arial, sans-serif'; g.fillStyle = 'rgba(255,255,255,.7)';
+    g.fillText(info.evento + '  ·  ' + info.total + (info.total === 1 ? ' foto' : ' fotos') + (info.hojas > 1 ? '  ·  hoja ' + info.hoja + ' de ' + info.hojas : ''), pad, 214);
+    fotos.forEach(function (p, i) {
+      var x = pad + (i % TIRA_COLS) * (cw + gap), y = head + Math.floor(i / TIRA_COLS) * (ch + gap);
+      g.fillStyle = '#111'; g.fillRect(x, y, cw, ch);
+      if (imgs[i]) cover(g, imgs[i], x, y, cw, ch);
+      if (wm) cover(g, wm, x, y, cw, ch);
+      var t = lbl(p);
+      g.font = '500 22px Montserrat, Arial, sans-serif';
+      var tw = g.measureText(t).width + 20;
+      g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(x + 10, y + ch - 42, tw, 32);
+      g.fillStyle = '#fff'; g.fillText(t, x + 20, y + ch - 18);
+    });
+    var fy = H - pad - foot + 70;
+    g.fillStyle = 'rgba(255,255,255,.85)'; g.font = '500 30px Montserrat, Arial, sans-serif';
+    g.fillText('Comprá tus fotos en alta calidad y sin marca de agua', pad, fy);
+    g.fillStyle = 'rgba(255,255,255,.6)'; g.font = '300 28px Montserrat, Arial, sans-serif';
+    g.fillText('lucasmartineza.pics/eventos  ·  WhatsApp +54 9 351 302-0815', pad, fy + 48);
+    return c;
+  }
+  function renderTira(eventId, q) {
+    var ev = nodes[eventId];
+    if (!ev) { location.hash = '#/'; return; }
+    parkCart(); renderStrip(eventId); setCobertura(clean(ev.name)); showCart(false);
+    q = q ? String(q).replace(/\D/g, '').replace(/^0+(?=\d)/, '') : '';
+    document.title = 'Tira de muestra · ' + clean(ev.name) + ' · Lucas Martinez';
+    view.innerHTML =
+      '<div class="wrap"><section class="main" style="max-width:none">' +
+      '<nav class="crumbs" aria-label="Ruta"><a href="#/">Eventos</a><span class="sep" aria-hidden="true">/</span><a href="#/f/' + ev.id + '">' + esc(clean(ev.name)) + '</a><span class="sep" aria-hidden="true">/</span><span class="here">Tira de muestra</span></nav>' +
+      '<div class="gridhead"><h1 class="h2">Tira de muestra</h1></div>' +
+      '<p class="lead">Escribí el número del piloto y se arma una sola imagen (JPG) con todas sus fotos del evento, con marca de agua, lista para descargar y mandar.</p>' +
+      '<div class="nrow" style="margin-top:22px"><form class="nsearch tira-form" data-event="' + ev.id + '" role="search">' +
+      '<label for="tq">Número del piloto</label>' +
+      '<input id="tq" name="q" type="search" inputmode="numeric" autocomplete="off" placeholder="Ej: 301" value="' + esc(q) + '">' +
+      '<button type="submit">GENERAR</button></form></div>' +
+      '<div id="tiraOut"></div>' +
+      '</section></div>';
+    window.scrollTo(0, 0);
+    if (q) generarTira(ev, q);
+  }
+  var tiraJob = 0;
+  function generarTira(ev, q) {
+    var job = ++tiraJob, out = $('tiraOut');
+    var fotos = fotosDeNumero(ev, q);
+    if (!fotos.length) {
+      out.innerHTML = '<p class="lead" style="margin-top:22px">No hay fotos del N.º ' + esc(q) + ' en este evento.</p>';
+      return;
+    }
+    track('tira_muestra', { evento: clean(ev.name), numero: q, fotos: fotos.length });
+    var nombre = nombrePiloto(ev, q);
+    var hojas = Math.ceil(fotos.length / TIRA_POR_HOJA), hechas = 0;
+    out.innerHTML = '<p class="tira-state" id="tiraState">ARMANDO LA TIRA · 0 DE ' + fotos.length + ' FOTOS</p>';
+    var imgs = new Array(fotos.length), next = 0, listos = 0;
+    function worker() {
+      if (next >= fotos.length) return Promise.resolve();
+      var i = next++;
+      return cargarImg(img(fotos[i].p, 800)).then(function (im) {
+        imgs[i] = im; listos++;
+        var st = $('tiraState'); if (st && job === tiraJob) st.textContent = 'ARMANDO LA TIRA · ' + listos + ' DE ' + fotos.length + ' FOTOS';
+        return worker();
+      });
+    }
+    var ws = []; for (var w = 0; w < 6; w++) ws.push(worker());
+    Promise.all(ws).then(function () { return marcaImg(); }).then(function (wm) {
+      if (job !== tiraJob) return;
+      var base = 'tira-' + q + '-' + clean(ev.name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+      var html = '';
+      var urls = [];
+      for (var h = 0; h < hojas; h++) {
+        var parte = fotos.slice(h * TIRA_POR_HOJA, (h + 1) * TIRA_POR_HOJA);
+        var c = dibujarHoja(parte, imgs.slice(h * TIRA_POR_HOJA, (h + 1) * TIRA_POR_HOJA), wm,
+          { q: q, nombre: nombre, evento: clean(ev.name), total: fotos.length, hoja: h + 1, hojas: hojas });
+        var url = c.toDataURL('image/jpeg', 0.86);
+        var fname = base + (hojas > 1 ? '-' + (h + 1) : '') + '.jpg';
+        urls.push(url);
+        html += '<div class="tira-prev"><img src="' + url + '" alt="Tira de muestra N.º ' + esc(q) + '"></div>' +
+          '<div class="tira-acts"><a class="tira-btn" href="' + url + '" download="' + fname + '">DESCARGAR JPG' + (hojas > 1 ? ' · HOJA ' + (h + 1) : '') + '</a>' +
+          '<span class="hint">' + parte.length + (parte.length === 1 ? ' FOTO' : ' FOTOS') + '</span></div>';
+      }
+      var faltan = imgs.filter(function (x) { return !x; }).length;
+      out.innerHTML = (faltan ? '<p class="tira-state">' + faltan + ' FOTO(S) NO SE PUDIERON CARGAR Y QUEDARON EN NEGRO. PROBÁ GENERAR DE NUEVO.</p>' : '') + html;
+    });
+  }
+
   // ---------- router ----------
   function route() {
     var q = new URLSearchParams(location.search);
@@ -895,8 +1040,10 @@ a.btn.ghost,a.btn.ghost:hover{color:#fff}
     var m = location.hash.match(/^#\/f\/([\w-]+)/);
     var b = location.hash.match(/^#\/b\/([\w-]+)\/(\d+)/);
     var sel = location.hash.match(/^#\/sel\/([\w.-]+)/);
+    var tira = location.hash.match(/^#\/tira\/([\w-]+)(?:\/(\d+))?/);
     closeLb();
-    if (sel) renderSelection(sel[1]);
+    if (tira) renderTira(tira[1], tira[2]);
+    else if (sel) renderSelection(sel[1]);
     else if (b) renderSearch(b[1], b[2]);
     else if (m) renderFolder(m[1]); else renderHome();
   }
@@ -944,6 +1091,12 @@ a.btn.ghost,a.btn.ghost:hover{color:#fff}
     var f = e.target.closest && e.target.closest('form.nsearch');
     if (!f) return;
     e.preventDefault();
+    if (f.classList.contains('tira-form')) {
+      var tq = String(f.q.value || '').replace(/\D/g, '');
+      if (!tq) { f.q.focus(); return; }
+      location.hash = '#/tira/' + f.dataset.event + '/' + tq;
+      return;
+    }
     var q = String(f.q.value || '').replace(/\D/g, '');
     if (!q) { f.q.focus(); return; }
     location.hash = '#/b/' + f.dataset.event + '/' + q;
