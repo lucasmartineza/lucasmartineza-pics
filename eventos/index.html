@@ -96,8 +96,10 @@ h1{margin:14px 0 0;font-size:34px;font-weight:300;letter-spacing:.04em;color:var
 .tira-prev img{display:block;width:100%;height:auto}
 .tira-acts{display:flex;gap:14px;flex-wrap:wrap;margin-top:18px;align-items:center}
 .tira-state{margin-top:22px;font-size:11px;letter-spacing:.2em;color:var(--muted)}
-.photos{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin-top:28px}
-.ph{position:relative;aspect-ratio:3/2;background:#141414}
+.photos{display:flex;flex-wrap:wrap;gap:8px;margin-top:28px;--fila:190px}
+.photos::after{content:"";flex:999999 1 0}
+.ph{position:relative;--ar:1.5;aspect-ratio:var(--ar);flex:var(--ar) 1 calc(var(--ar) * var(--fila));background:#141414}
+@media (max-width:600px){.photos{--fila:100px;gap:6px}}
 .ph .pick{position:absolute;inset:0;width:100%;height:100%;padding:0;border:0;background:none;cursor:pointer}
 .ph img{width:100%;height:100%;object-fit:cover;display:block;opacity:0;transition:opacity .35s}
 .ph img.ok{opacity:1}
@@ -544,10 +546,20 @@ a.btn.ghost,a.btn.ghost:hover{color:#fff}
   }
 
   // ---------- foto (cuadrito de la grilla) ----------
+  // Proporción real de cada foto (horizontal o vertical): se mide al cargar y se recuerda
+  var AR = {};
+  window.lmaAr = function (im) {
+    im.classList.add('ok');
+    var t = im.parentNode, id = t && t.dataset.id;
+    if (!im.naturalWidth || !t) return;
+    var ar = Math.round(im.naturalWidth / im.naturalHeight * 1000) / 1000;
+    if (id) AR[id] = ar;
+    t.style.setProperty('--ar', ar);
+  };
   function photoTile(p, i) {
     var on = !!cart[p.id];
-    return '<div class="ph wm' + (on ? ' sel' : '') + '" data-id="' + p.id + '">' +
-      '<img loading="lazy" src="' + img(p.p, 600) + '" alt="" onload="this.classList.add(\'ok\')">' +
+    return '<div class="ph wm' + (on ? ' sel' : '') + '" data-id="' + p.id + '"' + (AR[p.id] ? ' style="--ar:' + AR[p.id] + '"' : '') + '>' +
+      '<img loading="lazy" src="' + img(p.p, 600) + '" alt="" onload="lmaAr(this)">' +
       '<button class="pick" type="button" data-pick="' + i + '" aria-pressed="' + on + '" aria-label="Elegir foto ' + esc(lbl(p)) + '"></button>' +
       '<span class="num">' + esc(lbl(p)) + '</span>' +
       '<span class="dot" aria-hidden="true"><svg class="check" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>' +
@@ -933,33 +945,50 @@ a.btn.ghost,a.btn.ghost:hover{color:#fff}
     var r = Math.max(w / im.width, h / im.height), sw = w / r, sh = h / r;
     ctx.drawImage(im, (im.width - sw) / 2, (im.height - sh) / 2, sw, sh, x, y, w, h);
   }
+  // Filas justificadas: cada foto con su proporción original, ninguna recortada
+  function armarFilas(ars, ancho, gap, alto) {
+    var filas = [], fila = [], suma = 0;
+    ars.forEach(function (ar, i) {
+      fila.push(i); suma += ar;
+      var h = (ancho - gap * (fila.length - 1)) / suma;
+      if (h <= alto) { filas.push({ items: fila, h: h }); fila = []; suma = 0; }
+    });
+    if (fila.length) filas.push({ items: fila, h: alto, ultima: true });
+    return filas;
+  }
   function dibujarHoja(fotos, imgs, wm, info) {
-    var W = 2400, pad = 56, gap = 14, head = 250, foot = 150;
-    var cw = (W - pad * 2 - gap * (TIRA_COLS - 1)) / TIRA_COLS, ch = Math.round(cw * 2 / 3);
-    var rows = Math.ceil(fotos.length / TIRA_COLS);
-    var H = head + rows * ch + (rows - 1) * gap + foot + pad;
-    var c = document.createElement('canvas'); c.width = W; c.height = H;
+    var W = 2400, pad = 56, gap = 14, head = 250, foot = 150, alto = 420, ancho = W - pad * 2;
+    var ars = imgs.map(function (im) { return im && im.naturalWidth ? im.naturalWidth / im.naturalHeight : 1.5; });
+    var filas = armarFilas(ars, ancho, gap, alto);
+    var H = head + filas.reduce(function (a, f) { return a + f.h; }, 0) + gap * (filas.length - 1) + foot + pad;
+    var c = document.createElement('canvas'); c.width = W; c.height = Math.round(H);
     var g = c.getContext('2d');
-    g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
-    g.fillStyle = '#fff'; g.textBaseline = 'alphabetic';
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, c.height);
+    g.textBaseline = 'alphabetic';
     g.font = '300 30px Montserrat, Arial, sans-serif'; g.fillStyle = 'rgba(255,255,255,.6)';
     g.fillText('LUCASMARTINEZA  ·  TIRA DE MUESTRA', pad, 82);
     g.fillStyle = '#fff'; g.font = '600 64px Montserrat, Arial, sans-serif';
     g.fillText('N.º ' + info.q + (info.nombre ? '  ·  ' + info.nombre : ''), pad, 162);
     g.font = '300 32px Montserrat, Arial, sans-serif'; g.fillStyle = 'rgba(255,255,255,.7)';
     g.fillText(info.evento + '  ·  ' + info.total + (info.total === 1 ? ' foto' : ' fotos') + (info.hojas > 1 ? '  ·  hoja ' + info.hoja + ' de ' + info.hojas : ''), pad, 214);
-    fotos.forEach(function (p, i) {
-      var x = pad + (i % TIRA_COLS) * (cw + gap), y = head + Math.floor(i / TIRA_COLS) * (ch + gap);
-      g.fillStyle = '#111'; g.fillRect(x, y, cw, ch);
-      if (imgs[i]) cover(g, imgs[i], x, y, cw, ch);
-      if (wm) cover(g, wm, x, y, cw, ch);
-      var t = lbl(p);
-      g.font = '500 22px Montserrat, Arial, sans-serif';
-      var tw = g.measureText(t).width + 20;
-      g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(x + 10, y + ch - 42, tw, 32);
-      g.fillStyle = '#fff'; g.fillText(t, x + 20, y + ch - 18);
+    var y = head;
+    filas.forEach(function (f) {
+      var x = pad;
+      f.items.forEach(function (i) {
+        var w = ars[i] * f.h, h = f.h, p = fotos[i];
+        g.fillStyle = '#111'; g.fillRect(x, y, w, h);
+        if (imgs[i]) g.drawImage(imgs[i], x, y, w, h);
+        if (wm) { g.save(); g.beginPath(); g.rect(x, y, w, h); g.clip(); cover(g, wm, x, y, w, h); g.restore(); }
+        var t = lbl(p);
+        g.font = '500 22px Montserrat, Arial, sans-serif';
+        var tw = g.measureText(t).width + 20;
+        g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(x + 10, y + h - 42, tw, 32);
+        g.fillStyle = '#fff'; g.fillText(t, x + 20, y + h - 18);
+        x += w + gap;
+      });
+      y += f.h + gap;
     });
-    var fy = H - pad - foot + 70;
+    var fy = c.height - pad - foot + 70;
     g.fillStyle = 'rgba(255,255,255,.85)'; g.font = '500 30px Montserrat, Arial, sans-serif';
     g.fillText('Comprá tus fotos en alta calidad y sin marca de agua', pad, fy);
     g.fillStyle = 'rgba(255,255,255,.6)'; g.font = '300 28px Montserrat, Arial, sans-serif';
